@@ -1,0 +1,77 @@
+---  # 2025 01 23
+
+name: "SonarQube Analysis Caller"
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch or tag reference"
+        required: true
+        type: string
+  pull_request:
+    paths-ignore:
+      - '.github/**'
+    branches:
+      - master
+      - main
+
+env:
+  SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_WTF_DEVOPS_LOW_URL }} # ${{ secrets.SLACK_WEBHOOK_URL }}  # required
+
+jobs:
+  setup:
+    if: ${{ !contains(github.event.head_commit.message, '[skip ci]') }}
+    runs-on: ubuntu-latest
+    outputs:
+      SHA_SHORT: ${{ steps.prepare_environment.outputs.SHA_SHORT }}
+      ISSUE_ID: ${{ steps.prepare_environment.outputs.ISSUE_ID }}
+      HEAD_COMMIT_MESSAGE: ${{ steps.prepare_environment.outputs.HEAD_COMMIT_MESSAGE }}
+      REF: ${{ steps.prepare_environment.outputs.REF }}
+    steps:
+      - name: "Prepare environment"
+        id: prepare_environment
+        run: |
+          # Generate VARIABLES
+          REF="${{ github.head_ref }}"
+          HEAD_COMMIT_MESSAGE="${{ github.event.head_commit.message }}"
+          HEAD_COMMIT_MESSAGE=${HEAD_COMMIT_MESSAGE//[^a-zA-Z0-9_ .]/}
+          SHA_SHORT=$(echo "${{ github.sha }}" | cut -c1-8)
+          ISSUE_ID=$(echo "${{ github.event.head_commit.message }}" | grep -m1 -Po "LMSDEV-[0-9]*" || true)
+
+          # Save them to OUTPUT
+          echo "SHA_SHORT=${SHA_SHORT}" >>  "${GITHUB_ENV}"
+          echo "REF=${REF}" >> "$GITHUB_OUTPUT"
+          echo "HEAD_COMMIT_MESSAGE=${HEAD_COMMIT_MESSAGE}" >> "$GITHUB_OUTPUT"
+          echo "SHA_SHORT=${SHA_SHORT}" >> "$GITHUB_OUTPUT"
+          echo "ISSUE_ID=${ISSUE_ID}" >> "$GITHUB_OUTPUT"
+
+      - name: "Generate Github App Token"
+        uses: Aprende-com/devops-workflows/actions/generate-github-token@main
+        id: app-token
+        with:
+          secret_key: ${{ secrets.DEVOPS_APP_SECRET_KEY }}
+          app_id: ${{ secrets.DEVOPS_APP_ID }}
+          repositories: "devops-workflows"
+
+      - uses: Aprende-com/devops-workflows/actions/slack-notify@main
+        if: failure()
+        with:
+          actor: "${{ github.actor }}"
+          title: "<https://github.com/${{ github.repository }}/commit/${{ env.SHA_SHORT }}|SonarQube Analysis Trigger>: ${{ job.status }}"
+          status: "${{ job.status }}"
+          text: "See <https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}|${{ github.workflow }} #${{ github.run_number }}> for more information"
+          
+  sonarqube-analysis:
+    uses: Aprende-com/devops-workflows/.github/workflows/sonarqube_reusable.yml@main
+    needs: setup
+    secrets: inherit
+    with:
+      repository: "${{ github.event.repository.name }}"
+      sha_short: "${{ needs.setup.outputs.SHA_SHORT }}"
+      head_commit_message: "${{ needs.setup.outputs.HEAD_COMMIT_MESSAGE }}"
+      actor: "${{ github.actor }}"
+      run_number: "${{ github.run_number }}"
+      run_id: "${{ github.run_id }}"
+      ref: "${{ needs.setup.outputs.REF }}"
+      default_branch: "${{ github.event.repository.default_branch }}"
+      pull_request_number: "${{ github.event.pull_request.number }}"

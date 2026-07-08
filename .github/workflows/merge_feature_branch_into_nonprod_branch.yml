@@ -1,0 +1,86 @@
+--- # 2025 05 29
+
+name: "[merge] Merge feature branches into dev/qa branches"
+on:
+  pull_request:
+    types: [opened, synchronize]
+    branches:
+      - master
+    paths-ignore:
+      - '.github/**'
+  pull_request_review:
+    types: [submitted]
+    branches:
+      - master
+    paths-ignore:
+      - '.github/**'
+
+env:
+  SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_DEV_WEB_AUTOMATION_URL }}
+
+jobs:
+  check_pr:
+    runs-on: ubuntu-latest
+    if: |
+      (
+        (github.event_name == 'pull_request' && github.event.action == 'opened') ||
+        (github.event_name == 'pull_request' && github.event.action == 'synchronize')
+      ) && github.actor != 'dependabot[bot]'
+    outputs:
+      should_merge: ${{ steps.pr_check.outputs.should_merge }}
+      HEAD_COMMIT_MESSAGE: ${{ steps.prepare_environment.outputs.HEAD_COMMIT_MESSAGE }}
+      ENVIRONMENT: ${{ steps.prepare_environment.outputs.ENVIRONMENT }}
+
+    steps:
+      - name: "Check PR conditions"
+        id: pr_check
+        run: |
+          # Check if PR title or branch contains [WIP]
+          if [[ "${{ github.event.pull_request.title }}" == *"[WIP]"* ]] || [[ "${{ github.event.pull_request.head.ref }}" == *"[WIP]"* ]]; then
+            echo "PR contains WIP - skipping merge"
+            echo "should_merge=false" >> $GITHUB_OUTPUT
+            exit 0
+          fi
+          
+          echo "should_merge=true" >> $GITHUB_OUTPUT
+
+      - name: "determine plugin type and environment"
+        id: prepare_environment
+        run: |
+          HEAD_COMMIT_MESSAGE="${{ github.event.pull_request.title }}"
+          HEAD_COMMIT_MESSAGE=${HEAD_COMMIT_MESSAGE//[^a-zA-Z0-9_ .]/}
+          echo "HEAD_COMMIT_MESSAGE=${HEAD_COMMIT_MESSAGE}" >> "$GITHUB_OUTPUT"
+          echo "ENVIRONMENT=qa" >> "$GITHUB_OUTPUT"
+          
+          REPOSITORY_NAME="${{ github.event.repository.name }}"
+
+      - name: "Generate Github App Token"
+        uses: Aprende-com/devops-workflows/actions/generate-github-token@main
+        id: app-token
+        with:
+          secret_key: ${{ secrets.DEVOPS_APP_SECRET_KEY }}
+          app_id: ${{ secrets.DEVOPS_APP_ID }}
+          repositories: "devops-workflows"
+
+      - name: "slack: failure notification"
+        if: failure()
+        uses: Aprende-com/devops-workflows/actions/slack-notify@main
+        with:
+          actor: "${{ github.event.client_payload.actor }}"
+          title: "Merge ${{ github.event.pull_request.head.ref }} into ${{ github.ref_name}}: ${{ job.status }}"
+          status: ${{ job.status }}
+          text: "Hey <!subteam^S03R5NRTEKZ>, See <https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}|${{ github.workflow }} #${{ github.run_number }}>"
+
+  reusable-job:
+    uses: Aprende-com/devops-workflows/.github/workflows/wp_merge_nonprod_feature_branches_reusable.yml@main
+    needs: check_pr
+    if: needs.check_pr.outputs.should_merge == 'true' && github.actor != 'dependabot[bot]'
+    secrets: inherit
+    with:
+      actor: "${{ github.actor }}"
+      environment: "${{ needs.check_pr.outputs.ENVIRONMENT }}"
+      plugin_type: "website"
+      head_commit_message: "${{ needs.check_pr.outputs.HEAD_COMMIT_MESSAGE }}"
+      sha: "${{ github.event.pull_request.head.sha }}"
+      repository: "${{ github.event.repository.name }}"
+      pr_branch: "${{ github.event.pull_request.head.ref }}"
