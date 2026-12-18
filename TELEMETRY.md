@@ -30,6 +30,7 @@ is rejected before it is queued.
 | `BrainTurnFinished` | ai | `brainTurn.provider`: `claudeCode`, `codexAppServer`, `acp`; `brainTurn.result`: `completed`, `stopped`, `failed` |
 | `TeammateCreated` | team | `teammate.source`: `template`, `scratch`; `teammate.provider`: `claudeCode`, `codexAppServer`, `acp` |
 | `RoomStarted` | team | — |
+| `ContextChatMessageSent` | team | `contextChat.area`: `projects`, `experiments`, `research`, `productions`; `contextChat.kind`: `brain`, `room` |
 | `ConsensusStarted` | team | — |
 | `SkillActivated` | ai | — |
 | `AutomationCreated` | ai | `automation.source`: `brainProposal`, `template` |
